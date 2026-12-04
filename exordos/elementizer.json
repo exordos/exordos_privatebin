@@ -1,0 +1,177 @@
+{
+  "format": 1,
+  "element_name": "privatebin",
+  "element_version": "2.1.1",
+  "plan": {
+    "element_description": "Zero-knowledge online pastebin: notes and files are encrypted and decrypted in the browser, so the server never sees the plainte",
+    "source_path": ".",
+    "variables": {
+      "domain": {
+        "secret": false,
+        "default": null,
+        "description": "External domain users reach this instance on (served over HTTPS through the realm). Used for conf.php basepath (OpenGraph previews); basepath otherwise comes from EXORDOS_PUBLIC_URL, the address the realm publishes."
+      },
+      "DATA_DIR": {
+        "secret": false,
+        "default": "/var/lib/privatebin/data",
+        "description": "Filesystem storage directory: encrypted pastes and comments, the generated server salt (salt.php) and traffic/purge state. Written into conf.php [model_options] dir at first boot."
+      },
+      "SIZELIMIT": {
+        "secret": false,
+        "default": 10485760,
+        "description": "Maximum size of one paste or comment in bytes ([main] sizelimit in conf.php). Default 10 MB."
+      },
+      "FILEUPLOAD": {
+        "secret": false,
+        "default": false,
+        "description": "Allow encrypted attachment uploads ([main] fileupload in conf.php). Off by default."
+      },
+      "CONFIG_PATH": {
+        "secret": false,
+        "default": "/var/lib/privatebin/conf",
+        "description": "Directory holding conf.php (read via getenv in lib/Configuration.php). On first boot conf.php is generated here from cfg/conf.sample.php; edit it here to change any PrivateBin setting."
+      }
+    },
+    "dependencies": [
+      {
+        "env": {},
+        "need": "SQL database storage backend (alternative to files)",
+        "note": "Optional [model] class Database over PDO (pgsql/mysql/sqlite/oci); schema self-creates on connect. The default Filesystem backend is used instead; php-pgsql is installed, so switching conf.php to Postgres would work with the dbaas element if ever wanted.",
+        "class": "database",
+        "disable": [],
+        "element": "",
+        "fallback": "",
+        "provides": "",
+        "required": false,
+        "satisfied_by": "disabled"
+      },
+      {
+        "env": {},
+        "need": "S3-compatible object storage backend",
+        "note": "Optional [model] class S3Storage; needs aws/aws-sdk-php, which is not vendored in this release. Default Filesystem backend is used.",
+        "class": "storage",
+        "disable": [],
+        "element": "",
+        "fallback": "",
+        "provides": "",
+        "required": false,
+        "satisfied_by": "disabled"
+      },
+      {
+        "env": {},
+        "need": "Google Cloud Storage backend",
+        "note": "Optional [model] class GoogleCloudStorage; needs google/cloud-storage, which is not vendored. Default Filesystem backend is used.",
+        "class": "storage",
+        "disable": [],
+        "element": "",
+        "fallback": "",
+        "provides": "",
+        "required": false,
+        "satisfied_by": "disabled"
+      },
+      {
+        "env": {},
+        "need": "URL shortener service (YOURLS / Shlink / Chhoto)",
+        "note": "Server-side shortening proxies; off while [main] urlshortener is unset (the default), so no external service is contacted.",
+        "class": "other",
+        "disable": [
+          {
+            "name": "urlshortener",
+            "when": "run",
+            "value": null
+          }
+        ],
+        "element": "",
+        "fallback": "",
+        "provides": "",
+        "required": false,
+        "satisfied_by": "disabled"
+      }
+    ],
+    "services": [
+      {
+        "name": "php-fpm",
+        "ports": [],
+        "command": "php-fpm -F -y /etc/exordos-php/php-fpm.conf",
+        "ui_port": null,
+        "workdir": "."
+      },
+      {
+        "name": "nginx",
+        "ports": [
+          8080
+        ],
+        "command": "nginx -c /etc/exordos-php/nginx.conf",
+        "ui_port": 8080,
+        "workdir": "."
+      }
+    ],
+    "setup": {
+      "guides": [
+        "php"
+      ],
+      "runtime": "php8.5",
+      "state_dirs": [
+        {
+          "path": "/var/lib/privatebin",
+          "what": "base directory for PrivateBin state",
+          "owner": ""
+        },
+        {
+          "path": "/var/lib/privatebin/conf",
+          "what": "generated conf.php, the deployer-editable configuration",
+          "owner": "www-data:www-data"
+        },
+        {
+          "path": "/var/lib/privatebin/data",
+          "what": "encrypted pastes and comments, generated server salt (salt.php), traffic and purge limiter state",
+          "owner": "www-data:www-data"
+        }
+      ],
+      "static_root": "",
+      "build_runtimes": [],
+      "data_disk_size": 5,
+      "system_packages": [],
+      "install_commands": [
+        "composer install --no-dev --optimize-autoloader",
+        "mkdir -p /etc/exordos-php",
+        "cat > /etc/exordos-php/php-fpm.conf <<'PBFFPM'\n[global]\nerror_log = syslog\ndaemonize = no\n\n[app]\nuser = www-data\ngroup = www-data\nlisten = /run/exordos-php-fpm.sock\nlisten.owner = www-data\nlisten.group = www-data\nlisten.mode = 0660\npm = dynamic\npm.max_children = 10\npm.start_servers = 2\npm.min_spare_servers = 1\npm.max_spare_servers = 3\nclear_env = no\ncatch_workers_output = yes\ndecorate_workers_output = no\nphp_admin_value[memory_limit] = 256M\nPBFFPM"
+      ],
+      "migrate_commands": [
+        "install -d -m 0750 -o www-data -g www-data \"$CONFIG_PATH\" \"$DATA_DIR\"",
+        "[ -f \"$CONFIG_PATH/conf.php\" ] || cp cfg/conf.sample.php \"$CONFIG_PATH/conf.php\"",
+        "sed -i \"s|^dir = PATH \\\"data\\\"|dir = \\\"$DATA_DIR\\\"|\" \"$CONFIG_PATH/conf.php\"",
+        "sed -i 's|^; header = \"X_FORWARDED_FOR\"|header = \"X_FORWARDED_FOR\"|' \"$CONFIG_PATH/conf.php\"",
+        "sed -i \"s|^fileupload = false|fileupload = $FILEUPLOAD|\" \"$CONFIG_PATH/conf.php\"",
+        "sed -i \"s|^sizelimit = 10485760|sizelimit = $SIZELIMIT|\" \"$CONFIG_PATH/conf.php\"",
+        "if [ -n \"$EXORDOS_PUBLIC_URL\" ]; then BP=\"${EXORDOS_PUBLIC_URL%/}\"; elif [ -n \"$domain\" ]; then BP=\"https://$domain\"; else BP=\"\"; fi; if [ -n \"$BP\" ]; then sed -i \"s|^; basepath = .*|basepath = \\\"$BP/\\\"|\" \"$CONFIG_PATH/conf.php\"; fi"
+      ]
+    }
+  },
+  "fingerprint": {
+    "files": {
+      "Procfile": "95be57a982bca1aa18b137d101effae0a5fbc78da14def883e272a16dbad96c4",
+      "composer.json": "3b4f7026604ab0af724f603a6a7b73552134a002d9ada718f58599a736002652",
+      "composer.lock": "23386871430c62879f39cb1ab63cfbb726e0835a5983c200f77afeea486a8eec",
+      "js/package-lock.json": "b1d09339ea317612570e1d8e4c6c8af85795ec1d735f710e528c90bce157cb5f",
+      "js/package.json": "0793d71a9a53f6d74c8c6143232dc430e6260ab22fb18001d5dd57c38f6d5476"
+    },
+    "settings": [
+      "CONFIG_PATH",
+      "HTTP_ACCEPT",
+      "HTTP_ACCEPT_LANGUAGE",
+      "HTTP_HOST",
+      "HTTP_USER_AGENT",
+      "HTTP_X_REQUESTED_WITH",
+      "PRIVATEBIN_GCS_BUCKET",
+      "QUERY_STRING",
+      "REQUEST_METHOD",
+      "REQUEST_URI"
+    ],
+    "settings_classes": []
+  },
+  "source": {
+    "url": "https://github.com/PrivateBin/PrivateBin/archive/refs/tags/2.1.1.tar.gz",
+    "ref": ""
+  }
+}
