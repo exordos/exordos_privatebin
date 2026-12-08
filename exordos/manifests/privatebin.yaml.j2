@@ -23,10 +23,6 @@ imports:
     element: $core
     kind: resource
     link: $core.network.lb.$core_lb
-  core_lb_http_vhost:
-    element: $core
-    kind: resource
-    link: $core.network.lb.$core_lb.vhosts.$core_lb_core_http
   var_realm_ingress_ipv4:
     element: $ecosystem_realm
     kind: resource
@@ -199,32 +195,6 @@ resources:
           - X-Forwarded-Port
           - X-Forwarded-Proto
           - X-Forwarded-Prefix
-  # Publish /privatebin/ on the realm hostname through Core's shared vhost.
-  $privatebin.imports.$core_lb_http_vhost.routes:
-    privatebin_realm_ui_route:
-      project_id: 12345678-c625-4fee-81d5-f691897b8142
-      parent: $privatebin.imports.$core_lb_http_vhost:uuid
-      condition:
-        kind: prefix
-        value: /privatebin/
-        allowed_ips:
-        - 0.0.0.0/0
-        actions:
-        - kind: backend
-          pool: $core.network.lb.$core_lb.backend_pools.$privatebin_ui_pool:uuid
-          protocol:
-            kind: http
-        modifiers:
-        - kind: auto_header
-          headers:
-          - Host
-          - X-Forwarded-For
-          - X-Forwarded-Port
-          - X-Forwarded-Proto
-          - X-Forwarded-Prefix
-        - kind: rewrite_url
-          regex: '^/privatebin(?:/(.*))?$'
-          replacement: '/$1'
 exports:
   var_privatebin_realm_public_record:
     link: $core.vs.variables.$privatebin_realm_public_record
